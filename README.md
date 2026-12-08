@@ -44,6 +44,17 @@ curl -fsS http://localhost:18432/health
 
 `Retention` 指内部流程使用的 `short`（闭卷后 2 年）、`extended`（5 年）和 `permanent`（永久排除在处置外），由 `retention_policy.py`、样本与评估迁移、提议迁移和类别输入模型约束。二月末的闰日采用目标年的二月末。处置状态 `shelved`、`proposed`、`signed` 由 `DispositionState` 和 `proposals.py` 根据现行提议与签署清单导出。保留令通过解除时间标记状态，其原始理由与解除说明都留存。
 
+## 月度复核批次（每盒一格、每论一份完整训练版本）
+
+月末没有新箱入库时，编目员可从既有评估入口一次发起整月复核，而不必逐盒重算、让名册越滚越长。
+
+- `POST /reviews/batches` 一次提交最多 500 盒（演示场景为 200 盒）与每盒轮次（默认 5）。同一 `batch_ref` 重复提交是幂等的：返回原批次，不新增批次行、格位或任务。
+- 每个结论都写入不可变的 `catalog_assessments` 并保留原编号，旧建议可通过 `GET /boxes/{accession}/assessments/{id}` 按原编号长期查询。结论外键绑定一个冻结的 `training_versions` 行（内容寻址的 SHA-256 快照，含全部样本），换版后各版建议各自挂在自己的版本上，绝不混用；`GET /training-versions` 与 `GET /boxes/{accession}/assessments/{id}/version` 可逐版核查。
+- `catalog_review_slots` 对每盒只保留一格当前结论，重算、再跑或换批都只 upsert 同一行。轮次明细留在 `review_batch_rounds`，`GET /reviews/roster` 与 `GET /boxes/{accession}/slot` 给出一格视图，`GET /reviews/batches/{ref}/results` 一次返回整批格位与全部轮次（200 盒实测毫秒级，远低于 20 秒要求）。
+- 多轮结论如何收敛为一格由馆里在提交时选择：`minimum_evidence` 按最低把握留档（平分取较早轮），`latest_round` 按最近一轮放行；策略随格位记录。
+- worker 对批次采用逐盒领取（`pending`/`in_progress`/`completed`/`failed`），领取、每一轮、格位收尾各自提交。进程中断后已提交轮次保留、未提交轮次回滚；`POST /reviews/batches/{ref}/resume` 重新入队即可续跑，`(批次,盒,轮次)` 主键使重复轮次在数据库层面不可能出现，续跑也不会新增格位。
+- 已签交接（`disposition_manifest_lines`）的盒子既不能再进复核批次，也不能再触发单盒评估；交接单与封签照旧可查。
+
 主管与编目员必须是不同身份。同一系列的保留、解除、签署和提议都以系列行维持原子性。任何一箱未到期、受保留令覆盖、非同系列或缺少待签提议时，整张签署拒绝。成功的事务同时写入清单头和所有所列封签。
 
 ## 目录结构
